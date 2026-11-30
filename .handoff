@@ -1,0 +1,6 @@
+owner: Kevin (kvnloo) — next step is his review of the draft, then a possible upstream PR
+status: branch fix/stabilize-evolution-pipeline is clean and pushed; local HEAD 4d177feb3aaa34ca9b59b76a8b3bfe88a6d1102f == kvnloo/hermes-agent-self-evolution:fix/stabilize-evolution-pipeline
+why kept: the origin remote is upstream NousResearch (read-only), so the branch shows as "unpushed" against origin. The local prN refs are fetched upstream PR heads, used as cherry-pick sources and probe targets; they don't need pushing.
+draft: ~/.hermes/profiles/tek/workspace/factory/drafts/self-evolution-wave.md (PR body + #169 comment, not posted)
+to continue: open a PR kvnloo:fix/stabilize-evolution-pipeline -> NousResearch:main only after teknium1 answers the #169 comment
+safe to delete: yes, once the PR is opened or the offer is declined (everything that matters is on the fork)
