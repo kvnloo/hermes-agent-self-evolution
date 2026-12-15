@@ -77,3 +77,27 @@ def test_unrelated_errors_still_raise(monkeypatch):
         lm("hi")
     assert budget.snapshot()["failures"] == {"judge": {"RuntimeError": 1}}
     assert lm.kwargs.get("temperature") == 0.0
+
+
+def test_concurrent_calls_all_retry_after_one_drops_temperature(monkeypatch):
+    import threading
+
+    both_sent = threading.Barrier(2, timeout=5)
+
+    def fake_call(self, *args, **kwargs):
+        if self.kwargs.get("temperature") is None:
+            return ["ok"]
+        both_sent.wait()  # both calls are in flight with the rejected setting
+        raise RuntimeError("Unsupported parameter: 'temperature' is not supported with this model.")
+
+    monkeypatch.setattr(dspy.LM, "__call__", fake_call)
+    budget = CallBudget()
+    lm = BudgetedLM("openai/some-future-model", role="judge", budget=budget, temperature=0.0)
+    results = []
+    threads = [threading.Thread(target=lambda: results.append(lm("hi"))) for _ in range(2)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert results == [["ok"], ["ok"]]
+    assert budget.snapshot()["failures"] == {}

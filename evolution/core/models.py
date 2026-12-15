@@ -253,8 +253,10 @@ class BudgetedLM(dspy.LM):
         self.budget = budget
         self.dropped_temperature = False
 
-    def _drop_temperature(self, exc: BaseException) -> bool:
-        if self.dropped_temperature or self.kwargs.get("temperature") is None or not _rejects_temperature(exc):
+    def _drop_temperature(self, exc: BaseException, sent_temperature: bool) -> bool:
+        # ``sent_temperature`` is per call: a concurrent call that already dropped
+        # the setting must still retry, and the retry sends none so it cannot loop.
+        if not sent_temperature or not _rejects_temperature(exc):
             return False
         self.kwargs.pop("temperature", None)
         self.dropped_temperature = True
@@ -262,20 +264,22 @@ class BudgetedLM(dspy.LM):
 
     def __call__(self, *args, **kwargs):
         self.budget.charge(self.role)
+        sent_temperature = self.kwargs.get("temperature") is not None
         try:
             return super().__call__(*args, **kwargs)
         except BaseException as exc:
-            if not self._drop_temperature(exc):
+            if not self._drop_temperature(exc, sent_temperature):
                 self.budget.record_failure(self.role, exc)
                 raise
         return self.__call__(*args, **kwargs)
 
     async def acall(self, *args, **kwargs):
         self.budget.charge(self.role)
+        sent_temperature = self.kwargs.get("temperature") is not None
         try:
             return await super().acall(*args, **kwargs)
         except BaseException as exc:
-            if not self._drop_temperature(exc):
+            if not self._drop_temperature(exc, sent_temperature):
                 self.budget.record_failure(self.role, exc)
                 raise
         return await self.acall(*args, **kwargs)
