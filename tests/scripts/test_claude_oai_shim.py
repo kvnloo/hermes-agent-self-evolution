@@ -61,3 +61,16 @@ def test_usage_tokens_dict_and_object():
 def test_total_message_chars():
     messages = [{"role": "user", "content": "abc"}]
     assert _total_message_chars(messages) == 3
+
+
+def test_messages_to_prompt_null_content_is_empty():
+    # OpenAI clients send content=null on assistant tool-call messages.
+    prompt, system = _messages_to_prompt(
+        [
+            {"role": "system", "content": None},
+            {"role": "user", "content": "hi"},
+            {"role": "assistant", "content": None, "tool_calls": []},
+        ]
+    )
+    assert system == ""
+    assert "None" not in prompt

@@ -100,7 +100,7 @@ def _messages_to_prompt(messages: list[dict[str, Any]]) -> tuple[str, str | None
     convo_parts: list[str] = []
     for msg in messages:
         role = msg.get("role", "user")
-        content = msg.get("content", "")
+        content = msg.get("content") or ""
         if isinstance(content, list):
             content = "".join(
                 p.get("text", "")
