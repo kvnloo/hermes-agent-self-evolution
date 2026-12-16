@@ -1,6 +1,7 @@
 """Temperature handling for models that accept only the provider default."""
 
 import dspy
+from dspy.lm15 import Config, Message, Request
 import pytest
 
 from evolution.core.models import (
@@ -101,3 +102,74 @@ def test_concurrent_calls_all_retry_after_one_drops_temperature(monkeypatch):
         t.join()
     assert results == [["ok"], ["ok"]]
     assert budget.snapshot()["failures"] == {}
+
+def _request(temperature):
+    return Request("openai/some-future-model", Message.user("hi"), config=Config(temperature=temperature))
+
+
+def _reject_if_temperature(request):
+    if request.config.temperature is not None:
+        raise RuntimeError("Unsupported parameter: 'temperature' is not supported with this model.")
+    return ["ok"]
+
+
+def test_request_carried_temperature_is_stripped_on_retry(monkeypatch):
+    """dspy.Predict passes a Request whose config holds the temperature."""
+    seen = []
+
+    def fake_call(self, prompt=None, **kwargs):
+        seen.append(prompt.config.temperature)
+        return _reject_if_temperature(prompt)
+
+    monkeypatch.setattr(dspy.LM, "__call__", fake_call)
+    budget = CallBudget()
+    lm = BudgetedLM("openai/some-future-model", role="judge", budget=budget, temperature=0.0)
+    assert lm(_request(0.0)) == ["ok"]
+    assert seen == [0.0, None]
+    assert budget.snapshot()["failures"] == {}
+
+
+def test_request_carried_temperature_is_stripped_on_async_retry(monkeypatch):
+    import asyncio
+
+    seen = []
+
+    async def fake_acall(self, prompt=None, **kwargs):
+        seen.append(prompt.config.temperature)
+        return _reject_if_temperature(prompt)
+
+    monkeypatch.setattr(dspy.LM, "acall", fake_acall)
+    lm = BudgetedLM("openai/some-future-model", role="judge", budget=CallBudget(), temperature=0.0)
+    assert asyncio.run(lm.acall(_request(0.0))) == ["ok"]
+    assert seen == [0.0, None]
+
+
+def test_concurrent_request_calls_all_retry(monkeypatch):
+    import threading
+
+    both_sent = threading.Barrier(2, timeout=5)
+
+    def fake_call(self, prompt=None, **kwargs):
+        if prompt.config.temperature is not None:
+            both_sent.wait()
+        return _reject_if_temperature(prompt)
+
+    monkeypatch.setattr(dspy.LM, "__call__", fake_call)
+    lm = BudgetedLM("openai/some-future-model", role="judge", budget=CallBudget(), temperature=0.0)
+    results = []
+    threads = [threading.Thread(target=lambda: results.append(lm(_request(0.0)))) for _ in range(2)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert results == [["ok"], ["ok"]]
+
+
+def test_request_without_temperature_does_not_trigger_retry(monkeypatch):
+    def fake_call(self, prompt=None, **kwargs):
+        raise RuntimeError("Unsupported parameter: 'temperature' is not supported with this model.")
+
+    monkeypatch.setattr(dspy.LM, "__call__", fake_call)
+    lm = BudgetedLM("openai/some-future-model", role="judge", budget=CallBudget(), temperature=0.0)
+    with pytest.raises(RuntimeError):
+        lm(_request(None))

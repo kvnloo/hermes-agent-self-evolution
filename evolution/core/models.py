@@ -43,6 +43,7 @@ from typing import Any, Callable, Optional
 from urllib.parse import urlsplit
 
 import dspy
+from dspy.lm15 import Request
 
 ROLES = ("task", "judge", "reflection", "dataset", "relevance")
 
@@ -234,6 +235,20 @@ def lm_kwargs(model: str, temperature: Optional[float] = None, **kwargs) -> dict
     return kwargs
 
 
+def _without_temperature(args: tuple, kwargs: dict) -> tuple[tuple, dict]:
+    """``args``/``kwargs`` with the temperature removed, including the one a ``Request`` carries.
+
+    ``dspy.Predict`` hands the LM a ``Request`` whose ``config`` already holds the
+    temperature, so dropping it from the LM's own kwargs would not change a retry.
+    """
+    def strip(item):
+        if isinstance(item, Request):
+            return replace(item, config=replace(item.config, temperature=None))
+        return item
+
+    return tuple(strip(a) for a in args), {k: strip(v) for k, v in kwargs.items() if k != "temperature"}
+
+
 def _rejects_temperature(exc: BaseException) -> bool:
     text = str(exc).lower()
     return "temperature" in text and ("unsupported" in text or "not supported" in text
@@ -253,6 +268,12 @@ class BudgetedLM(dspy.LM):
         self.budget = budget
         self.dropped_temperature = False
 
+    def _sent_temperature(self, args: tuple, kwargs: dict) -> bool:
+        prompt = args[0] if args else kwargs.get("prompt")
+        if isinstance(prompt, Request):
+            return prompt.config.temperature is not None
+        return kwargs.get("temperature", self.kwargs.get("temperature")) is not None
+
     def _drop_temperature(self, exc: BaseException, sent_temperature: bool) -> bool:
         # ``sent_temperature`` is per call: a concurrent call that already dropped
         # the setting must still retry, and the retry sends none so it cannot loop.
@@ -264,24 +285,26 @@ class BudgetedLM(dspy.LM):
 
     def __call__(self, *args, **kwargs):
         self.budget.charge(self.role)
-        sent_temperature = self.kwargs.get("temperature") is not None
+        sent_temperature = self._sent_temperature(args, kwargs)
         try:
             return super().__call__(*args, **kwargs)
         except BaseException as exc:
             if not self._drop_temperature(exc, sent_temperature):
                 self.budget.record_failure(self.role, exc)
                 raise
+            args, kwargs = _without_temperature(args, kwargs)
         return self.__call__(*args, **kwargs)
 
     async def acall(self, *args, **kwargs):
         self.budget.charge(self.role)
-        sent_temperature = self.kwargs.get("temperature") is not None
+        sent_temperature = self._sent_temperature(args, kwargs)
         try:
             return await super().acall(*args, **kwargs)
         except BaseException as exc:
             if not self._drop_temperature(exc, sent_temperature):
                 self.budget.record_failure(self.role, exc)
                 raise
+            args, kwargs = _without_temperature(args, kwargs)
         return await self.acall(*args, **kwargs)
 
     def __repr__(self) -> str:
